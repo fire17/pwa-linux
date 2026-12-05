@@ -10,18 +10,78 @@ permissions:
 concurrency:
   group: pages
   cancel-in-progress: true
+env:
+  V86_VERSION: 0.5.494
+  V86_INTEGRITY: sha512-ADC7I/RMC7u/FSgYv8d68I3DkL2+drxalZsjMXKqJ/XIbM62KvHvk4mFAjavloQSH0svkFY72EUzg5RM34BQug==
+  V86_BIOS_COMMIT: 3d290f2fcdde31e41a70374fc87fc6ba19bc6849
+  SEABIOS_SHA256: 73e3f359102e3a9982c35fce98eb7cd08f18303ac7f1ba6ebfbe6cdc1c244d98
+  VGABIOS_SHA256: a4bc0d80cc3ca028c73dafa8fee396b8d054ce87ebd8abfbd31b06b437607880
+  XTERM_VERSION: 6.0.0
+  XTERM_INTEGRITY: sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==
+  FIT_VERSION: 0.11.0
+  FIT_INTEGRITY: sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache Linux build
+        id: linuxcache
+        uses: actions/cache@v4
+        with:
+          path: linux-out
+          key: linux-${{ hashFiles('linux/**') }}
+
+      - name: Build i386 kernel + Alpine initramfs
+        if: steps.linuxcache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential bc flex bison libelf-dev cpio xz-utils >/dev/null
+          time ./linux/build.sh "$PWD/linux-out"
+
+      - name: Fetch pinned emulator files (checksum-verified)
+        run: |
+          set -euo pipefail
+          npmget() { # name version integrity dest
+            local url="https://registry.npmjs.org/$1/-/$(basename "$1")-$2.tgz"
+            curl -fsSL -o "$4" "$url"
+            local got="sha512-$(openssl dgst -sha512 -binary "$4" | base64 -w0)"
+            [ "$got" = "$3" ] || { echo "integrity mismatch for $1@$2: $got"; exit 1; }
+          }
+          mkdir -p dl/v86 dl/xterm dl/fit
+          npmget v86 "$V86_VERSION" "$V86_INTEGRITY" dl/v86.tgz
+          npmget @xterm/xterm "$XTERM_VERSION" "$XTERM_INTEGRITY" dl/xterm.tgz
+          npmget @xterm/addon-fit "$FIT_VERSION" "$FIT_INTEGRITY" dl/fit.tgz
+          tar -xzf dl/v86.tgz -C dl/v86; tar -xzf dl/xterm.tgz -C dl/xterm; tar -xzf dl/fit.tgz -C dl/fit
+          B="https://raw.githubusercontent.com/copy/v86/$V86_BIOS_COMMIT/bios"
+          curl -fsSL -o dl/seabios.bin "$B/seabios.bin"
+          curl -fsSL -o dl/vgabios.bin "$B/vgabios.bin"
+          echo "$SEABIOS_SHA256  dl/seabios.bin" | sha256sum -c -
+          echo "$VGABIOS_SHA256  dl/vgabios.bin" | sha256sum -c -
+
       - name: Assemble site
         run: |
-          mkdir -p _site
-          cp index.html manifest.webmanifest sw.js icon.svg icon-*.png CNAME .nojekyll _site/
+          set -euo pipefail
+          mkdir -p _site/v86 _site/vendor
+          cp index.html linux.js manifest.webmanifest sw.js icon.svg icon-*.png CNAME .nojekyll _site/
+          cp dl/v86/package/build/libv86.js dl/v86/package/build/v86.wasm dl/v86/package/build/v86-fallback.wasm _site/v86/
+          cp dl/v86/package/LICENSE _site/v86/LICENSE.txt
+          cp dl/seabios.bin dl/vgabios.bin _site/v86/
+          cp linux-out/bzImage linux-out/BUILDINFO _site/v86/
+          cp linux-out/kernel.config _site/v86/kernel.config.txt
+          cp dl/xterm/package/lib/xterm.js dl/xterm/package/css/xterm.css _site/vendor/
+          cp dl/fit/package/lib/addon-fit.js _site/vendor/
+          cp dl/xterm/package/LICENSE _site/vendor/xterm-LICENSE.txt
+          # Fresh service-worker caches on every deploy.
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}/" _site/sw.js
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}/" _site/index.html
+          (cd _site && find . -type f -printf '%s\t%p\n' | sort -k2 && du -sh .)
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
