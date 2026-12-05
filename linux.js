@@ -52,7 +52,7 @@
       bios: { url: 'v86/seabios.bin' },
       vga_bios: { url: 'v86/vgabios.bin' },
       bzimage: { url: 'v86/bzImage' },
-      cmdline: 'console=ttyS0 loglevel=3 tsc=reliable mitigations=off COLS=' + term.cols + ' ROWS=' + term.rows,
+      cmdline: 'console=ttyS0 loglevel=3 tsc=reliable COLS=' + term.cols + ' ROWS=' + term.rows,
       autostart: true,
       disable_keyboard: true,
       disable_mouse: true,
