@@ -1,6 +1,7 @@
 // Offline shell + emulator files. __BUILD__ is replaced by the commit SHA in CI.
 const CACHE = 'pwalinux-v0.2.0-__BUILD__';
-const SHELL = ['./', 'index.html', 'linux.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+// linux.js is published as linux.<build>.js by CI, so an old SW can never pair a new index.html with an old script.
+const SHELL = ['./', 'index.html', 'linux.__BUILD__.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 // Emulator files (v86/, vendor/) are cached on first use, so a second launch boots offline.
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -19,7 +20,7 @@ self.addEventListener('fetch', e => {
       .catch(() => caches.match(e.request).then(r => r || caches.match('index.html'))));
     return;
   }
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request).then(res => {
+  e.respondWith(caches.match(e.request).then(r => r || fetch(e.request).then(res => {
     if (res.ok && res.status === 200 && !e.request.headers.has('range')) {
       const c = res.clone(); caches.open(CACHE).then(x => x.put(e.request, c));
     }

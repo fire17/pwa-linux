@@ -59,6 +59,12 @@
   #keys { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
   #keys button { font:13px ui-monospace,Menlo,monospace; padding:6px 10px; }
   #bootInfo { margin-top:6px; text-align:left; }
+  /* Actions (run predefined commands silently) */
+  #actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  #actions button { font-size:14px; padding:8px 12px; }
+  #actions button[disabled] { opacity:.5; }
+  #actionOut { margin-top:8px; font-size:14px; min-height:1.5em; color:var(--dim); white-space:pre-wrap; word-break:break-word; }
+  #actionOut.ok { color:var(--fg); }
 </style>
 </head>
 <body>
@@ -85,6 +91,10 @@
   <section class="card">
     <div class="status"><span class="dot" id="pwaDot"></span><span id="pwaLine">בודק התקנה…</span></div>
     <div class="status" style="margin-top:8px"><span class="dot" id="linuxDot"></span><span id="linuxLine">לינוקס: לא הופעל</span></div>
+    <div id="linuxCtl" hidden>
+      <div id="actions"><button type="button" id="termToggle" aria-expanded="false" aria-controls="linuxBox">טרמינל</button></div>
+      <div id="actionOut" aria-live="polite"></div>
+    </div>
   </section>
 
   <section id="linuxBox" class="card" hidden>

@@ -4,9 +4,6 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions: {}
-concurrency:
-  group: pages
-  cancel-in-progress: true
 env:
   V86_VERSION: 0.5.494
   V86_INTEGRITY: sha512-ADC7I/RMC7u/FSgYv8d68I3DkL2+drxalZsjMXKqJ/XIbM62KvHvk4mFAjavloQSH0svkFY72EUzg5RM34BQug==
@@ -87,6 +84,9 @@ jobs:
       contents: read
       pages: write
       id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -125,7 +125,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site/v86 _site/vendor
-          cp index.html linux.js manifest.webmanifest sw.js icon.svg icon-*.png CNAME .nojekyll _site/
+          cp index.html manifest.webmanifest sw.js icon.svg icon-*.png CNAME .nojekyll _site/
+          # Per-deploy script name: a stale service worker (cache-first, old versions match ignoring ?query)
+          # can't serve an old linux.js to a new index.html when the path itself changes.
+          cp linux.js "_site/linux.${GITHUB_SHA::7}.js"
+          sed -i "s#src=\"linux.js\"#src=\"linux.${GITHUB_SHA::7}.js\"#" _site/index.html
+          grep -q "linux.${GITHUB_SHA::7}.js" _site/index.html
           cp dl/v86/package/build/libv86.js dl/v86/package/build/v86.wasm dl/v86/package/build/v86-fallback.wasm _site/v86/
           cp dl/v86/package/LICENSE _site/v86/LICENSE.txt
           cp dl/seabios.bin dl/vgabios.bin _site/v86/
