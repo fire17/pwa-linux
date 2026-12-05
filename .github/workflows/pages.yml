@@ -84,6 +84,7 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      actions: write      # only for the self-dispatch fallback below
     concurrency:
       group: pages
       cancel-in-progress: false
@@ -105,9 +106,10 @@ jobs:
         run: |
           set -euo pipefail
           npmget() { # name version integrity dest
-            local url="https://registry.npmjs.org/$1/-/$(basename "$1")-$2.tgz"
+            local url got
+            url="https://registry.npmjs.org/$1/-/$(basename "$1")-$2.tgz"
             curl -fsSL -o "$4" "$url"
-            local got="sha512-$(openssl dgst -sha512 -binary "$4" | base64 -w0)"
+            got="sha512-$(openssl dgst -sha512 -binary "$4" | base64 -w0)"
             [ "$got" = "$3" ] || { echo "integrity mismatch for $1@$2: $got"; exit 1; }
           }
           mkdir -p dl/v86 dl/xterm dl/fit
@@ -150,3 +152,13 @@ jobs:
           path: _site
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      # Push-triggered Pages deploys sometimes fail with GitHub's generic "Deployment failed, try again later"
+      # (cause unknown); a fresh workflow_dispatch run has always succeeded. Dispatch ONE retry, only for push runs,
+      # so a dispatched run can never re-dispatch itself.
+      - name: Fallback - dispatch a fresh run
+        if: failure() && github.event_name == 'push' && steps.deploy.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref "${{ github.ref_name }}"
