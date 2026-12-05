@@ -15,6 +15,7 @@
   // live baton (BATON_URL, published by the torrent-relay baton) > RELAY_DEFAULT (build time) > none.
   var RELAY_DEFAULT = '';
   var BATON_URL = 'https://raw.githubusercontent.com/fire17/torrent-relay/baton/baton.json';
+  var BATON_API = 'https://api.github.com/repos/fire17/torrent-relay/contents/baton.json?ref=baton';
   var NET_KEY = 'pwalinux.net';            // localStorage: 'off' = user switched the network off
   var RELAY = '', NET = { source: 'none', until: null };
   var isWisp = function (r) { return /^wisps?:\/\/[^\s]+$/.test(r || ''); };
@@ -26,16 +27,24 @@
     if (m) { var r = decodeURIComponent(m[1]); if (isWisp(r)) { RELAY = r; NET.source = 'param'; } return Promise.resolve(); }
     if (netOff()) { NET.source = 'off'; return Promise.resolve(); }
     var bust = Math.floor(Date.now() / 30000);   // raw.githubusercontent caches ~5 min; a changing query keeps it fresh
+    // Use a baton only if it's unexpired AND its tunnel answers /health (a stale baton.json can't hang the network check).
+    function tryBaton(b) {
+      if (!b || !b.url || (b.expires && Date.parse(b.expires) < Date.now())) return Promise.reject(new Error('no live baton'));
+      var wss = String(b.url);
+      return withTimeout(fetch('https://' + wss.split('/')[2] + '/health', { cache: 'no-store' }), 4000).then(function (h) {
+        if (!h.ok) throw new Error('baton down');
+        RELAY = wss.replace(/^wss:/, 'wisps:').replace(/^ws:/, 'wisp:'); NET.source = 'baton'; NET.until = b.expires || null;
+      });
+    }
+    // raw's CDN can still lag the branch head; fall back ONCE to the GitHub contents API (CORS-enabled, 60 req/h per IP).
+    function fromApi() {
+      return withTimeout(fetch(BATON_API, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } })
+        .then(function (r) { return r.ok ? r.json() : null; }), 4000)
+        .then(function (j) { return j && j.content ? JSON.parse(atob(String(j.content).replace(/\s/g, ''))) : null; });
+    }
     return withTimeout(fetch(BATON_URL + '?t=' + bust, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }), 4000)
-      .then(function (b) {
-        if (!b || !b.url || (b.expires && Date.parse(b.expires) < Date.now())) throw new Error('no live baton');
-        var wss = String(b.url);
-        // Health-check the tunnel so a stale baton.json can't hang the network check.
-        return withTimeout(fetch('https://' + wss.split('/')[2] + '/health', { cache: 'no-store' }), 4000).then(function (h) {
-          if (!h.ok) throw new Error('baton down');
-          RELAY = wss.replace(/^wss:/, 'wisps:').replace(/^ws:/, 'wisp:'); NET.source = 'baton'; NET.until = b.expires || null;
-        });
-      })
+      .then(tryBaton)
+      .catch(function () { return fromApi().then(tryBaton); })
       .catch(function () { if (isWisp(RELAY_DEFAULT)) { RELAY = RELAY_DEFAULT; NET.source = 'default'; } });
   }
   function netLabel() {
