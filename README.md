@@ -9,4 +9,8 @@ A tiny Progressive Web App that runs on iPhone, iPad, Android and desktop.
 
 Static files only. Deployed to GitHub Pages by `.github/workflows/pages.yml`.
 
+## Template
+
+This repo is a base for other installable PWAs that run Linux in the background. See [TEMPLATE.md](TEMPLATE.md). The frozen reference version is tag `base-v1` / branch `base-v1-stable`.
+
 License: MIT
