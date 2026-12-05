@@ -142,8 +142,10 @@ jobs:
           cp dl/fit/package/lib/addon-fit.js _site/vendor/
           cp dl/xterm/package/LICENSE _site/vendor/xterm-LICENSE.txt
           # Fresh service-worker caches on every deploy.
-          sed -i "s/__BUILD__/${GITHUB_SHA::7}/" _site/sw.js
-          sed -i "s/__BUILD__/${GITHUB_SHA::7}/" _site/index.html
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}/g" _site/sw.js
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}/g" _site/index.html
+          # Guard: an unreplaced placeholder means a 404 in the SW's cache.addAll → SW never installs.
+          if grep -rl __BUILD__ _site; then echo "::error::__BUILD__ placeholder left in _site (files above)"; exit 1; fi
           (cd _site && find . -type f -printf '%s\t%p\n' | sort -k2 && du -sh .)
 
       - uses: actions/configure-pages@v5

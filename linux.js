@@ -11,15 +11,39 @@
   var NOOP = document.createElement('div');
   var $o = function (id) { return document.getElementById(id) || NOOP; };
 
-  // Network relay (Wisp over WebSocket). Empty = no network backend (today's behaviour).
-  // RELAY_DEFAULT can be set at build time; `?relay=wisps://host/wisp` overrides it for testing.
+  // Network relay (Wisp over WebSocket). Order: `?relay=wisps://…` (testing) > manual "network off" >
+  // live baton (BATON_URL, published by the torrent-relay baton) > RELAY_DEFAULT (build time) > none.
   var RELAY_DEFAULT = '';
-  var RELAY = (function () {
+  var BATON_URL = 'https://raw.githubusercontent.com/fire17/torrent-relay/baton/baton.json';
+  var NET_KEY = 'pwalinux.net';            // localStorage: 'off' = user switched the network off
+  var RELAY = '', NET = { source: 'none', until: null };
+  var isWisp = function (r) { return /^wisps?:\/\/[^\s]+$/.test(r || ''); };
+  var netOff = function () { try { return localStorage.getItem(NET_KEY) === 'off'; } catch (e) { return false; } };
+  function withTimeout(p, ms) { return Promise.race([p, new Promise(function (_, no) { setTimeout(function () { no(new Error('timeout')); }, ms); })]); }
+  // Resolve the relay before the VM boots (v86 reads net_device once). Never blocks boot for more than ~5 s.
+  function resolveRelay() {
     var m = /[?&]relay=([^&]+)/.exec(location.search);
-    var r = m ? decodeURIComponent(m[1]) : RELAY_DEFAULT;
-    return /^wisps?:\/\/[^\s]+$/.test(r) ? r : '';
-  })();
-  window.pwaLinuxRelay = RELAY;
+    if (m) { var r = decodeURIComponent(m[1]); if (isWisp(r)) { RELAY = r; NET.source = 'param'; } return Promise.resolve(); }
+    if (netOff()) { NET.source = 'off'; return Promise.resolve(); }
+    var bust = Math.floor(Date.now() / 30000);   // raw.githubusercontent caches ~5 min; a changing query keeps it fresh
+    return withTimeout(fetch(BATON_URL + '?t=' + bust, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }), 4000)
+      .then(function (b) {
+        if (!b || !b.url || (b.expires && Date.parse(b.expires) < Date.now())) throw new Error('no live baton');
+        var wss = String(b.url);
+        // Health-check the tunnel so a stale baton.json can't hang the network check.
+        return withTimeout(fetch('https://' + wss.split('/')[2] + '/health', { cache: 'no-store' }), 4000).then(function (h) {
+          if (!h.ok) throw new Error('baton down');
+          RELAY = wss.replace(/^wss:/, 'wisps:').replace(/^ws:/, 'wisp:'); NET.source = 'baton'; NET.until = b.expires || null;
+        });
+      })
+      .catch(function () { if (isWisp(RELAY_DEFAULT)) { RELAY = RELAY_DEFAULT; NET.source = 'default'; } });
+  }
+  function netLabel() {
+    if (NET.source === 'off') return 'רשת כבויה (ידנית)';
+    if (!RELAY) return 'אין רשת עדיין (אין באטון פעיל)';
+    if (NET.source === 'baton') return 'באטון' + (NET.until ? ' עד ' + new Date(NET.until).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : '');
+    return NET.source === 'param' ? 'ריליי מה-URL' : 'ריליי ברירת מחדל';
+  }
 
   // Predefined actions: one line each. `cmd` runs in /bin/sh on the VM; `parse(out)` turns its stdout
   // (trimmed, \r removed) into the short result line. `cmd: null` = no VM call (parse gets '').
@@ -31,11 +55,11 @@
       // wget's own exit code decides (no pipe hiding it); stderr is discarded, so error text can't look like success.
       cmd: function () { return RELAY ? 'udhcpc -n -q -t 3 -i eth0 >/dev/null 2>&1 || exit 2; wget -q -T 10 -O /tmp/.pwl_net http://example.com 2>/dev/null || exit 3; head -c 300 /tmp/.pwl_net; rm -f /tmp/.pwl_net' : null; },
       parse: function (o, code) {
-        if (!RELAY) return 'אין רשת עדיין';
-        if (code === 2) return 'אין חיבור (DHCP נכשל)';
-        if (code !== 0) return 'אין חיבור (קוד ' + code + ')';
+        if (!RELAY) return netLabel();
+        if (code === 2) return 'אין חיבור (DHCP נכשל) · ' + netLabel();
+        if (code !== 0) return 'אין חיבור (קוד ' + code + ') · ' + netLabel();
         var t = (/<title>([^<]*)<\/title>/i.exec(o) || [0, o.replace(/<[^>]*>/g, ' ')])[1].replace(/\s+/g, ' ').trim();
-        return 'מחובר ✓ ' + t.slice(0, 40);
+        return 'מחובר ✓ ' + t.slice(0, 30) + ' · ' + netLabel();
       } }
   ];
   // Exact shell prompt from /init (hostname pwalinux, root in ~): "pwalinux:~# ".
@@ -59,7 +83,8 @@
     var t0 = performance.now();
     status('booting', 'לינוקס: עולה…');
     loadCss('vendor/xterm.css');
-    Promise.all([loadScript('vendor/xterm.js'), loadScript('v86/libv86.js')])
+    Promise.all([loadScript('vendor/xterm.js'), loadScript('v86/libv86.js'), resolveRelay()])
+      .then(function () { window.pwaLinuxRelay = RELAY ? RELAY.replace(/\?.*$/, '') : ''; window.pwaLinuxNet = NET; })
       .then(function () { return loadScript('vendor/addon-fit.js'); })
       .then(function () { boot(t0); })
       .catch(function (e) { console.error(e); status('error', 'לינוקס: שגיאה בטעינה'); });
@@ -169,6 +194,19 @@
       });
       acts.appendChild(btn);
     });
+
+    // Manual network switch (reloads: v86 reads net_device only at boot). Not shown when ?relay= forces a relay.
+    if (acts && NET.source !== 'param') {
+      var nb = document.createElement('button');
+      nb.type = 'button'; nb.id = 'netToggle';
+      nb.textContent = netOff() ? 'הפעל רשת' : 'כבה רשת';
+      nb.addEventListener('click', function () {
+        try { if (netOff()) localStorage.removeItem(NET_KEY); else localStorage.setItem(NET_KEY, 'off'); } catch (e) {}
+        location.reload();
+      });
+      acts.appendChild(nb);
+    }
+    out.textContent = 'רשת: ' + netLabel();
 
     if (hideTerm) toggle.addEventListener('click', function () {
       var open = box.hidden;
