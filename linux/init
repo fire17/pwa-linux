@@ -12,6 +12,12 @@ mount -t tmpfs tmpfs /tmp
 mount -t tmpfs tmpfs /run
 hostname pwalinux
 ip link set lo up 2>/dev/null
+# Network: v86 always emulates an ne2k PCI card (eth0). With no backend configured on the page there is
+# no DHCP server, so udhcpc gives up quickly in the background and never delays the shell.
+if ip link show eth0 >/dev/null 2>&1; then
+  ip link set eth0 up
+  ( udhcpc -i eth0 -n -q -t 3 -T 2 -s /usr/share/udhcpc/default.script >/dev/null 2>&1 & )
+fi
 # Terminal size comes from the page via the kernel cmdline (unknown params become env vars).
 [ -n "$COLS" ] && stty -F /dev/ttyS0 cols "$COLS" rows "${ROWS:-24}" 2>/dev/null
 printf '\r\nWelcome to PWA Linux — %s, kernel %s\r\n\r\n' "$(. /etc/os-release; echo "$PRETTY_NAME")" "$(uname -r)" > /dev/ttyS0

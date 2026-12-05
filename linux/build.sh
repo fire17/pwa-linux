@@ -24,7 +24,7 @@ sudo install -m 0755 "$HERE/init" rootfs/init
 sudo mknod -m 600 rootfs/dev/console c 5 1 || true
 sudo mknod -m 666 rootfs/dev/null c 1 3 || true
 echo 'pwalinux' | sudo tee rootfs/etc/hostname >/dev/null
-printf 'Alpine Linux in your browser (v86, i386). Tools: busybox, apk.\nNo network yet.\n\n' | sudo tee rootfs/etc/motd >/dev/null
+printf 'Alpine Linux in your browser (v86, i386). Tools: busybox, apk.\n\n' | sudo tee rootfs/etc/motd >/dev/null
 (cd rootfs && sudo find . -print0 | sudo cpio --null -o -H newc --quiet) > rootfs.cpio
 ls -l rootfs.cpio
 
@@ -38,6 +38,7 @@ for o in PRINTK EARLY_PRINTK TTY SERIAL_8250 SERIAL_8250_CONSOLE UNIX98_PTYS \
          FUTEX EPOLL SIGNALFD TIMERFD EVENTFD AIO POSIX_TIMERS MULTIUSER FILE_LOCKING \
          SYSVIPC INOTIFY_USER FHANDLE ADVISE_SYSCALLS NET UNIX INET BLK_DEV_INITRD DEVTMPFS_MOUNT \
          RTC_CLASS RTC_DRV_CMOS RTC_HCTOSYS HZ_100 \
+         PCI PCI_GOANY NETDEVICES ETHERNET NET_VENDOR_8390 NE2K_PCI PACKET IP_MULTICAST IP_PNP IP_PNP_DHCP \
          NO_HZ_IDLE HIGH_RES_TIMERS NOHIGHMEM KERNEL_GZIP INITRAMFS_COMPRESSION_NONE; do
   $C --enable "$o"
 done
@@ -45,11 +46,12 @@ $C --disable KERNEL_XZ --disable INITRAMFS_COMPRESSION_GZIP --disable VT --disab
 $C --set-str INITRAMFS_SOURCE "$W/rootfs.cpio"
 $C --set-str DEFAULT_HOSTNAME pwalinux
 make ARCH=i386 olddefconfig >/dev/null
-for o in PRINTK SERIAL_8250_CONSOLE BINFMT_ELF DEVTMPFS TMPFS FUTEX BLK_DEV_INITRD UNIX98_PTYS KERNEL_GZIP; do
+for o in PRINTK SERIAL_8250_CONSOLE BINFMT_ELF DEVTMPFS TMPFS FUTEX BLK_DEV_INITRD UNIX98_PTYS KERNEL_GZIP \
+         PCI NET INET UNIX PACKET NE2K_PCI; do
   grep -q "^CONFIG_$o=y" .config || { echo "missing CONFIG_$o"; exit 1; }
 done
 make ARCH=i386 -j"$(nproc)" bzImage >/dev/null
 cp arch/x86/boot/bzImage "$OUT/bzImage"
 cp .config "$OUT/kernel.config"
-echo "kernel $KVER + alpine-minirootfs $AVER (x86)" > "$OUT/BUILDINFO"
+echo "kernel $KVER + alpine-minirootfs $AVER (x86), NIC ne2k-pci" > "$OUT/BUILDINFO"
 ls -l "$OUT"
